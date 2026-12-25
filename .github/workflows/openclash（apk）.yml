@@ -15,70 +15,54 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Create working directories
+      - name: Create openclash-apk directory
         run: mkdir -p openclash-apk
 
-      # 1. 获取 OpenClash 最新 Release 的 apk 下载地址
-      - name: Resolve latest apk URL
+      - name: Resolve latest OpenClash release
         id: resolve
         run: |
-          set -e
           curl -sL https://api.github.com/repos/vernesong/OpenClash/releases/latest -o /tmp/release.json
-          APK_URL=$(jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' /tmp/release.json | head -n1)
-          [ -n "$APK_URL" ] && [ "$APK_URL" != "null" ] || { echo "apk not found in latest release"; exit 1; }
-          VERSION=$(basename "$APK_URL" | sed -E 's/^luci-app-openclash-(.*)\.apk$/\1/')
+          TAG=$(jq -r '.tag_name // empty' /tmp/release.json)
+          APK_URL=$(jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' /tmp/release.json | head -n1)
+          echo "TAG=$TAG"
+          echo "APK_URL=$APK_URL"
+          [ -n "$TAG" ] || { echo "ERROR: no tag_name in release"; exit 1; }
+          [ -n "$APK_URL" ] || { echo "ERROR: no apk asset in release"; exit 1; }
+          echo "version=$TAG" >> "$GITHUB_ENV"
           echo "apk_url=$APK_URL" >> "$GITHUB_ENV"
-          echo "version=$VERSION" >> "$GITHUB_ENV"
-          echo "apk_url=$APK_URL"
-          echo "version=$VERSION"
 
-      # 2. 下载 apk
       - name: Download apk
         run: |
-          set -e
           curl -L --retry 3 --retry-delay 2 "${{ env.apk_url }}" -o openclash-apk/openclash.apk
           ls -lh openclash-apk/openclash.apk
 
-      # 3. 写入 install.sh（纯 apk 逻辑，自动装依赖）
-      - name: Write install.sh
+      - name: Create install.sh script
         run: |
           cat << 'EOF' > openclash-apk/install.sh
           #!/bin/sh
-          set -e
-
-          echo ">>> 检测到 apk 系统 (OpenWrt 25.12+)"
-          apk update
-
-          # OpenClash 官方 nftables 依赖清单（25.12 默认 firewall4/nftables）
+          echo ">>> apk 系统 (OpenWrt 25.12+)"
+          apk update || exit 1
           apk add bash dnsmasq-full curl ca-bundle ip-full ruby ruby-yaml \
               kmod-tun kmod-inet-diag unzip kmod-nft-tproxy \
-              luci-compat luci luci-base
-
-          # 安装本地 OpenClash apk，必须允许未签名包
+              luci-compat luci luci-base || exit 1
           cd "$(dirname "$0")"
           ls -l openclash.apk
-          apk add -q --force-overwrite --clean-protected --allow-untrusted ./openclash.apk
-
+          apk add -q --force-overwrite --clean-protected --allow-untrusted ./openclash.apk || exit 1
           echo ">>> OpenClash 安装完成"
           EOF
           chmod +x openclash-apk/install.sh
+          ls -l openclash-apk/install.sh
 
-      # 4. 浅克隆 makeself 并打包
-      - name: Clone makeself
+      - name: Clone makeself repository for self-extracting installer
         run: git clone --depth 1 https://github.com/megastep/makeself.git
 
-      - name: Build .run package
+      - name: Move openclash-apk to makeself & create run
         run: |
-          set -e
           mv openclash-apk makeself/
           cd makeself
-          ./makeself.sh openclash-apk/ \
-            "openclash-apk-${version}.run" \
-            "OpenClash apk installer for OpenWrt 25.12+" \
-            ./install.sh
+          ./makeself.sh openclash-apk/ openclash-apk-${{ env.version }}.run "OpenClash apk installer for OpenWrt 25.12+" ./install.sh
           ls -lh *.run
 
-      # 5. 发布 Release
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
