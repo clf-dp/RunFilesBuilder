@@ -26,8 +26,8 @@ jobs:
           APK_URL=$(jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' /tmp/release.json | head -n1)
           echo "TAG=$TAG"
           echo "APK_URL=$APK_URL"
-          [ -n "$TAG" ] || { echo "ERROR: no tag_name in release"; exit 1; }
-          [ -n "$APK_URL" ] || { echo "ERROR: no apk asset in release"; exit 1; }
+          [ -n "$TAG" ] || { echo "ERROR: no tag_name"; exit 1; }
+          [ -n "$APK_URL" ] || { echo "ERROR: no apk asset"; exit 1; }
           echo "version=$TAG" >> "$GITHUB_ENV"
           echo "apk_url=$APK_URL" >> "$GITHUB_ENV"
 
@@ -60,8 +60,12 @@ jobs:
         run: |
           mv openclash-apk makeself/
           cd makeself
-          ./makeself.sh openclash-apk/ openclash-apk-${{ env.version }}.run "OpenClash apk installer for OpenWrt 25.12+" ./install.sh
+          sh makeself.sh openclash-apk/ \
+            "openclash-apk-${{ env.version }}.run" \
+            "OpenClash apk installer for OpenWrt 25.12+" \
+            ./install.sh
           ls -lh *.run
+          [ -f "openclash-apk-${{ env.version }}.run" ] || { echo "ERROR: .run not generated"; exit 1; }
 
       - name: Release
         uses: softprops/action-gh-release@v2
@@ -70,6 +74,7 @@ jobs:
           name: "OpenClash apk ${{ env.version }}"
           target_commitish: ${{ github.ref_name }}
           prerelease: false
+          fail_on_unmatched_files: true
           body: |
             OpenClash apk 自解压安装包，仅适用于 **OpenWrt 25.12+（apk 包管理器）**。
 
